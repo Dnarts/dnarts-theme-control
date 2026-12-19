@@ -1,0 +1,27 @@
+name: Verify and attest release
+on:
+  push:
+    tags: ['*.*.*']
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          npm ci --ignore-scripts
+          npm run build
+          node --check main.js
+          git diff --exit-code -- main.js
+          test "$GITHUB_REF_NAME" = "$(node -p 'require("./manifest.json").version')"
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: |
+            main.js
+            styles.css
+            manifest.json
