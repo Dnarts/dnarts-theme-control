@@ -114,3 +114,69 @@
 .is-mobile .status-bar-item.dnarts-control {
   display: none;
 }
+
+/* Focus Mode: expand any pane (left, center, or right sidebar) without reloading webviews */
+.dnarts-control-focus-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  width: 20px;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--dnarts-line, var(--background-modifier-border));
+  border-radius: var(--radius-s, 0px);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.dnarts-control-focus-btn svg {
+  width: 11px;
+  height: 11px;
+}
+
+.dnarts-control-focus-btn:hover,
+.dnarts-control-focus-btn:focus-visible,
+.dnarts-control-focus-btn.is-active {
+  color: var(--dnarts-ink, var(--text-normal));
+  border-color: var(--dnarts-accent, var(--interactive-accent));
+  background: var(--dnarts-surface, var(--background-modifier-hover));
+}
+
+body.dnarts-focus-mode .workspace-split:not(:has(.dnarts-focus-pane)),
+body.dnarts-focus-mode .workspace-tabs:not(.dnarts-focus-pane):not(:has(.dnarts-focus-pane)),
+body.dnarts-focus-mode .workspace-leaf-resize-handle {
+  display: none !important;
+}
+
+body.dnarts-focus-mode .workspace-split:has(.dnarts-focus-pane),
+body.dnarts-focus-mode .workspace-tabs.dnarts-focus-pane {
+  flex: 1 1 100% !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100% !important;
+}
+
+/* Focus Mode reading column: centered configurable width (400–1000px, default 500px) */
+body.dnarts-focus-mode {
+  --file-line-width: var(--dnarts-focus-width, 500px);
+}
+
+body.dnarts-focus-mode .dnarts-focus-pane .markdown-preview-sizer,
+body.dnarts-focus-mode .dnarts-focus-pane .cm-sizer {
+  max-width: var(--dnarts-focus-width, 500px) !important;
+  width: 100% !important;
+  margin-inline: auto !important;
+}
+
+body.dnarts-focus-mode .dnarts-focus-pane .workspace-leaf-content[data-type="agent-client-chat-view"] .agent-client-chat-view-container,
+body.dnarts-focus-mode .dnarts-focus-pane .agent-client-chat-view-container {
+  max-width: var(--dnarts-focus-width-html, 800px) !important;
+  width: 100% !important;
+  margin-inline: auto !important;
+}

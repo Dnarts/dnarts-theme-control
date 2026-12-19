@@ -49,6 +49,10 @@ const DEFAULT_SETTINGS = {
   brightnessLight: 100,
   brightnessDark: 100,
   showStatusBar: true,
+  pinchFocus: true,
+  dblclickFocus: true,
+  focusWidth: 500,
+  focusWidthHtml: 800,
 };
 
 const ALL_CLASSES = [
@@ -65,6 +69,9 @@ const clampBrightness = (v) =>
 
 const clampLineWidth = (v) =>
   Number.isFinite(Number(v)) ? Math.max(600, Math.min(1100, Math.round(Number(v) / 20) * 20)) : 780;
+
+const clampFocusWidth = (v) =>
+  Number.isFinite(Number(v)) ? Math.max(400, Math.min(1000, Math.round(Number(v) / 100) * 100)) : 500;
 
 class DnartsControlSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
@@ -199,6 +206,61 @@ class DnartsControlSettingTab extends PluginSettingTab {
         });
     });
 
+    new Setting(containerEl).setName('Focus Mode').setHeading();
+
+    new Setting(containerEl)
+      .setName('Double-click Tab to Focus Pane')
+      .setDesc('Double-click any tab header to expand its pane full screen or restore all panes.')
+      .addToggle((tg) => {
+        tg.setValue(this.plugin.settings.dblclickFocus).onChange(async (value) => {
+          this.plugin.settings.dblclickFocus = value;
+          await this.plugin.saveData(this.plugin.settings);
+        });
+      });
+
+    const focusWidthSetting = new Setting(containerEl)
+      .setName('Focus Mode Width — Notes (px)')
+      .setDesc('Centered reading column width in Focus Mode for Markdown notes and Agent Client (400–1000px, default 500px).');
+    const focusWidthVal = focusWidthSetting.controlEl.createSpan({ cls: 'dnarts-control-value' });
+    focusWidthVal.textContent = this.plugin.settings.focusWidth + 'px';
+    focusWidthSetting.addSlider((sl) => {
+      sl.setLimits(400, 1000, 100)
+        .setValue(this.plugin.settings.focusWidth)
+        .onChange(async (value) => {
+          this.plugin.settings.focusWidth = clampFocusWidth(value);
+          focusWidthVal.textContent = this.plugin.settings.focusWidth + 'px';
+          this.plugin.apply();
+          await this.plugin.saveData(this.plugin.settings);
+        });
+    });
+
+    const focusHtmlWidthSetting = new Setting(containerEl)
+      .setName('Focus Mode Width — HTML (px)')
+      .setDesc('Centered content width in Focus Mode for HTML viewer tabs (400–1000px, default 800px).');
+    const focusHtmlWidthVal = focusHtmlWidthSetting.controlEl.createSpan({ cls: 'dnarts-control-value' });
+    focusHtmlWidthVal.textContent = this.plugin.settings.focusWidthHtml + 'px';
+    focusHtmlWidthSetting.addSlider((sl) => {
+      sl.setLimits(400, 1000, 100)
+        .setValue(this.plugin.settings.focusWidthHtml)
+        .onChange(async (value) => {
+          this.plugin.settings.focusWidthHtml = clampFocusWidth(value);
+          focusHtmlWidthVal.textContent = this.plugin.settings.focusWidthHtml + 'px';
+          document.body.style.setProperty('--dnarts-focus-width-html', `${this.plugin.settings.focusWidthHtml}px`);
+          this.plugin.scheduleWebviews();
+          await this.plugin.saveData(this.plugin.settings);
+        });
+    });
+
+    new Setting(containerEl)
+      .setName('Pinch to Focus Pane (Trackpad)')
+      .setDesc('On desktop trackpad, spread two fingers out over any pane (note, HTML, or sidebar) to expand it full screen; pinch in or press Esc to restore.')
+      .addToggle((tg) => {
+        tg.setValue(this.plugin.settings.pinchFocus).onChange(async (value) => {
+          this.plugin.settings.pinchFocus = value;
+          await this.plugin.saveData(this.plugin.settings);
+        });
+      });
+
     new Setting(containerEl).setName('Companion Plugins & Theme').setHeading();
     const links = [
       ['Dnarts Theme', 'Swiss / Bauhaus theme with embedded Hebrew fonts and live scaling.', 'https://github.com/Dnarts/dnarts-theme'],
@@ -228,15 +290,23 @@ module.exports = class DnartsThemeControl extends Plugin {
       brightnessLight: clampBrightness(saved.brightnessLight ?? DEFAULT_SETTINGS.brightnessLight),
       brightnessDark: clampBrightness(saved.brightnessDark ?? DEFAULT_SETTINGS.brightnessDark),
       lineWidth: clampLineWidth(saved.lineWidth ?? DEFAULT_SETTINGS.lineWidth),
+      focusWidth: clampFocusWidth(saved.focusWidth ?? DEFAULT_SETTINGS.focusWidth),
+      focusWidthHtml: Number.isFinite(Number(saved.focusWidthHtml))
+        ? Math.max(400, Math.min(1000, Math.round(Number(saved.focusWidthHtml) / 100) * 100))
+        : DEFAULT_SETTINGS.focusWidthHtml,
     };
 
     this.webviewCssKeys = new WeakMap();
     this.watchedWebviews = new WeakSet();
     this.webviewRaf = 0;
+    this.focusedTabGroup = null;
+    this.pinchCooldown = 0;
+    this.pinchAccum = 0;
 
     this.addSettingTab(new DnartsControlSettingTab(this.app, this));
     this.buildStatusBar();
     this.registerCommands();
+    this.registerFocusGestures();
 
     this.registerEvent(this.app.workspace.on('css-change', () => this.sync()));
     this.registerEvent(this.app.workspace.on('layout-change', () => this.scheduleWebviews()));
@@ -259,6 +329,14 @@ module.exports = class DnartsThemeControl extends Plugin {
     this.paletteBtn.createSpan({ cls: 'dnarts-control-dot', attr: { 'aria-hidden': 'true' } });
     this.paletteLabel = this.paletteBtn.createSpan({ cls: 'dnarts-control-palette-label' });
     this.registerDomEvent(this.paletteBtn, 'click', (evt) => this.openQuickMenu(evt));
+
+    // Focus mode toggle button (expand active pane / restore split)
+    this.focusBtn = this.item.createEl('button', {
+      cls: 'dnarts-control-focus-btn',
+      attr: { type: 'button', 'aria-label': 'Toggle focus mode (expand active pane)', title: 'Focus active pane (or pinch out on trackpad)' },
+    });
+    setIcon(this.focusBtn, 'maximize-2');
+    this.registerDomEvent(this.focusBtn, 'click', () => this.toggleFocusPane());
 
     // Brightness slider group (separate values for Light & Dark)
     this.brightnessWrap = this.item.createSpan({ cls: 'dnarts-control-brightness' });
@@ -332,6 +410,121 @@ module.exports = class DnartsThemeControl extends Plugin {
         new Notice(`Dnarts palette: ${this.mode === 'light' ? next[3] : next[2]}`);
       },
     });
+    this.addCommand({
+      id: 'toggle-focus-pane',
+      name: 'Toggle focus mode (expand active pane)',
+      callback: () => this.toggleFocusPane(),
+    });
+  }
+
+  handlePinch(deltaY, tabGroup) {
+    if (!this.settings.pinchFocus) return false;
+    if (document.querySelector('.modal-container, .menu')) return false;
+    const dy = Number(deltaY);
+    if (!Number.isFinite(dy)) return false;
+
+    const now = Date.now();
+    if (now < this.pinchCooldown) return true;
+
+    this.pinchAccum += dy;
+    if (this.pinchAccum < -35) {
+      this.pinchAccum = 0;
+      if (!this.focusedTabGroup && tabGroup) {
+        this.setFocusPane(tabGroup);
+        this.pinchCooldown = now + 450;
+        return true;
+      }
+    } else if (this.pinchAccum > 35) {
+      this.pinchAccum = 0;
+      if (this.focusedTabGroup) {
+        this.exitFocusMode();
+        this.pinchCooldown = now + 450;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  registerFocusGestures() {
+    // Trackpad pinch-out (ctrlKey + deltaY < 0) expands pane under cursor;
+    // pinch-in (ctrlKey + deltaY > 0) restores all panes.
+    this.registerDomEvent(window, 'wheel', (evt) => {
+      if (!this.settings.pinchFocus || !evt.ctrlKey) return;
+      const tabGroup = evt.target instanceof Element ? evt.target.closest('.workspace-tabs') : null;
+      if (this.handlePinch(evt.deltaY, tabGroup)) {
+        evt.preventDefault();
+      }
+    }, { passive: false, capture: true });
+
+    // Double-click on a tab header toggles Focus Mode for that pane
+    this.registerDomEvent(window, 'dblclick', (evt) => {
+      if (!this.settings.dblclickFocus) return;
+      if (!(evt.target instanceof Element)) return;
+      if (evt.target.closest('.workspace-tab-header-inner-close-button, .modal-container, .menu')) return;
+      const tabHeader = evt.target.closest('.workspace-tab-header');
+      if (!tabHeader) return;
+      const tabGroup = tabHeader.closest('.workspace-tabs');
+      if (!tabGroup) return;
+      evt.preventDefault();
+      if (this.focusedTabGroup === tabGroup) {
+        this.exitFocusMode();
+      } else {
+        this.setFocusPane(tabGroup);
+      }
+    }, { capture: true });
+
+    // Escape exits focus mode cleanly when no modal/menu is open
+    this.registerDomEvent(window, 'keydown', (evt) => {
+      if (evt.key === 'Escape' && this.focusedTabGroup && !document.querySelector('.modal-container, .menu')) {
+        this.exitFocusMode();
+      }
+    });
+  }
+
+  setFocusPane(tabGroup) {
+    if (!tabGroup) return;
+    if (this.focusedTabGroup && this.focusedTabGroup !== tabGroup) {
+      this.focusedTabGroup.classList.remove('dnarts-focus-pane');
+    }
+    this.focusedTabGroup = tabGroup;
+    tabGroup.classList.add('dnarts-focus-pane');
+    document.body.classList.add('dnarts-focus-mode');
+    document.body.style.setProperty('--dnarts-focus-width', `${this.settings.focusWidth}px`);
+    if (this.focusBtn) {
+      this.focusBtn.classList.add('is-active');
+      this.focusBtn.empty();
+      setIcon(this.focusBtn, 'minimize-2');
+      this.focusBtn.title = 'Restore all panes (Esc or pinch in)';
+    }
+    this.scheduleWebviews();
+  }
+
+  exitFocusMode() {
+    if (this.focusedTabGroup) {
+      this.focusedTabGroup.classList.remove('dnarts-focus-pane');
+      this.focusedTabGroup = null;
+    }
+    document.body.querySelectorAll('.dnarts-focus-pane').forEach((el) => el.classList.remove('dnarts-focus-pane'));
+    document.body.classList.remove('dnarts-focus-mode');
+    if (this.focusBtn) {
+      this.focusBtn.classList.remove('is-active');
+      this.focusBtn.empty();
+      setIcon(this.focusBtn, 'maximize-2');
+      this.focusBtn.title = 'Focus active pane (or pinch out on trackpad)';
+    }
+    this.scheduleWebviews();
+  }
+
+  toggleFocusPane() {
+    if (this.focusedTabGroup) {
+      this.exitFocusMode();
+      return;
+    }
+    const activeLeaf = this.app.workspace.activeLeaf;
+    const el = activeLeaf?.view?.containerEl?.closest('.workspace-tabs')
+      || document.querySelector('.workspace-tabs.mod-active')
+      || document.querySelector('.workspace-tabs');
+    if (el) this.setFocusPane(el);
   }
 
   openQuickMenu(evt) {
@@ -443,15 +636,14 @@ module.exports = class DnartsThemeControl extends Plugin {
   }
 
   buildWebviewBrightnessCSS() {
+    const parts = [];
     const isLight = this.mode === 'light';
     const value = isLight ? this.settings.brightnessLight : this.settings.brightnessDark;
-    if (!this.isDnartsActive() || value === 100) return '';
-
-    const ink = this.resolveCssColor(document.body.style.getPropertyValue('--dnarts-text-ink') || 'var(--dnarts-ink)');
-    const mid = this.resolveCssColor(document.body.style.getPropertyValue('--dnarts-text-mid') || 'var(--dnarts-mid)');
-    if (!ink || !mid) return '';
-
-    return `
+    if (this.isDnartsActive() && value !== 100) {
+      const ink = this.resolveCssColor(document.body.style.getPropertyValue('--dnarts-text-ink') || 'var(--dnarts-ink)');
+      const mid = this.resolveCssColor(document.body.style.getPropertyValue('--dnarts-text-mid') || 'var(--dnarts-mid)');
+      if (ink && mid) {
+        parts.push(`
 html {
   --ink: ${ink} !important;
   --mid: ${mid} !important;
@@ -474,8 +666,21 @@ h6:not(.hero *):not(#game *):not(#play *) {
 small:not(.hero *):not(#game *):not(#play *),
 .small:not(.hero *):not(#game *):not(#play *) {
   color: ${mid} !important;
-}
-`.trim();
+}`);
+      }
+    }
+    if (this.focusedTabGroup) {
+      const w = Number.isFinite(Number(this.settings.focusWidthHtml))
+        ? Math.max(400, Math.min(1000, Math.round(Number(this.settings.focusWidthHtml) / 100) * 100))
+        : 800;
+      parts.push(`
+main {
+  width: min(${w}px, 96%) !important;
+  max-width: ${w}px !important;
+  margin-inline: auto !important;
+}`);
+    }
+    return parts.join('\n').trim();
   }
 
   scheduleWebviews() {
@@ -495,6 +700,11 @@ small:not(.hero *):not(#game *):not(#play *),
         const reapply = () => this.applyCssToWebview(wv, this.buildWebviewBrightnessCSS());
         this.registerDomEvent(wv, 'dom-ready', reapply);
         this.registerDomEvent(wv, 'did-finish-load', reapply);
+        this.registerDomEvent(wv, 'ipc-message', (evt) => {
+          if (evt.channel !== 'dnarts:pinch') return;
+          const tabGroup = wv.closest('.workspace-tabs');
+          this.handlePinch(evt.args?.[0], tabGroup);
+        });
       }
       this.applyCssToWebview(wv, css);
     }
@@ -556,6 +766,8 @@ small:not(.hero *):not(#game *):not(#play *),
     if (this.settings.rounded) body.classList.add('dnarts-rounded');
     if (this.settings.noHeadingRules) body.classList.add('dnarts-no-heading-rules');
     body.style.setProperty('--dnarts-line-width', `${this.settings.lineWidth}px`);
+    body.style.setProperty('--dnarts-focus-width', `${this.settings.focusWidth}px`);
+    body.style.setProperty('--dnarts-focus-width-html', `${this.settings.focusWidthHtml}px`);
     this.applyBrightness();
   }
 
@@ -565,10 +777,13 @@ small:not(.hero *):not(#game *):not(#play *),
   }
 
   onunload() {
+    this.exitFocusMode();
     this.clearAllWebviews();
     const body = document.body;
     for (const cls of ALL_CLASSES) body.classList.remove(cls);
     body.style.removeProperty('--dnarts-line-width');
+    body.style.removeProperty('--dnarts-focus-width');
+    body.style.removeProperty('--dnarts-focus-width-html');
     body.style.removeProperty('--dnarts-text-ink');
     body.style.removeProperty('--dnarts-text-mid');
     body.style.removeProperty('--dnarts-brightness-light');

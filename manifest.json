@@ -1,9 +1,9 @@
 {
   "id": "dnarts-theme-control",
   "name": "Dnarts Theme Control",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.5.0",
-  "description": "Control the Dnarts theme from the status bar and settings: text brightness (30–100%), 6 palettes, typography presets, Hebrew font & live scale, HTML viewer & Agent Client sync.",
+  "description": "Control the Dnarts theme from the status bar and settings: text brightness (30\u2013100%), 6 palettes, typography presets, Hebrew font & live scale, HTML viewer & Agent Client sync.",
   "author": "Dnarts",
   "isDesktopOnly": false
 }
