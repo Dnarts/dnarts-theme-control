@@ -148,6 +148,39 @@
   background: var(--dnarts-surface, var(--background-modifier-hover));
 }
 
+.dnarts-control-dots {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 2px;
+}
+
+body.dnarts-focus-mode .dnarts-control-dots {
+  display: inline-flex;
+}
+
+.dnarts-control-pane-dot {
+  appearance: none;
+  width: 6px;
+  height: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--dnarts-mid, var(--text-muted));
+  border-radius: var(--radius-s, 0px);
+  background: transparent;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+
+.dnarts-control-pane-dot.is-active {
+  background: var(--dnarts-accent, var(--interactive-accent));
+  border-color: var(--dnarts-accent, var(--interactive-accent));
+  transform: scale(1.2);
+}
+
 body.dnarts-focus-mode .workspace-split:not(:has(.dnarts-focus-pane)),
 body.dnarts-focus-mode .workspace-tabs:not(.dnarts-focus-pane):not(:has(.dnarts-focus-pane)),
 body.dnarts-focus-mode .workspace-leaf-resize-handle {
@@ -167,6 +200,16 @@ body.dnarts-focus-mode {
   --file-line-width: var(--dnarts-focus-width, 500px);
 }
 
+body.dnarts-focus-mode .dnarts-focus-pane .view-content {
+  transform: translate3d(var(--dnarts-swipe-x, 0px), 0, 0);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+body.dnarts-focus-mode.dnarts-swiping .dnarts-focus-pane .view-content {
+  transition: none;
+}
+
 body.dnarts-focus-mode .dnarts-focus-pane .markdown-preview-sizer,
 body.dnarts-focus-mode .dnarts-focus-pane .cm-sizer {
   max-width: var(--dnarts-focus-width, 500px) !important;
@@ -179,4 +222,27 @@ body.dnarts-focus-mode .dnarts-focus-pane .agent-client-chat-view-container {
   max-width: var(--dnarts-focus-width-html, 800px) !important;
   width: 100% !important;
   margin-inline: auto !important;
+}
+
+/* Dim images, diagrams, SVGs, canvases, and videos alongside text brightness */
+body.dnarts-media-dim .markdown-rendered img,
+body.dnarts-media-dim .markdown-source-view img,
+body.dnarts-media-dim .markdown-rendered svg:not(.svg-icon),
+body.dnarts-media-dim .markdown-source-view svg:not(.svg-icon),
+body.dnarts-media-dim .markdown-rendered video,
+body.dnarts-media-dim .markdown-rendered canvas,
+body.dnarts-media-dim .markdown-rendered object,
+body.dnarts-media-dim .markdown-rendered embed,
+body.dnarts-media-dim .image-embed img,
+body.dnarts-media-dim .media-embed img,
+body.dnarts-media-dim .media-embed video,
+body.dnarts-media-dim .canvas-node-content img,
+body.dnarts-media-dim .canvas-node-content svg:not(.svg-icon),
+body.dnarts-media-dim .canvas-node-content video,
+body.dnarts-media-dim .canvas-node-content canvas,
+body.dnarts-media-dim .agent-client-message-renderer img,
+body.dnarts-media-dim .agent-client-message-renderer svg:not(.svg-icon),
+body.dnarts-media-dim .agent-client-message-renderer video,
+body.dnarts-media-dim .agent-client-message-renderer canvas {
+  filter: brightness(var(--dnarts-media-brightness, 1));
 }

@@ -51,6 +51,8 @@ const DEFAULT_SETTINGS = {
   showStatusBar: true,
   pinchFocus: true,
   dblclickFocus: true,
+  swipeFocus: true,
+  swipeDeadzone: 40,
   focusWidth: 500,
   focusWidthHtml: 800,
 };
@@ -72,6 +74,9 @@ const clampLineWidth = (v) =>
 
 const clampFocusWidth = (v) =>
   Number.isFinite(Number(v)) ? Math.max(400, Math.min(1000, Math.round(Number(v) / 100) * 100)) : 500;
+
+const clampDeadzone = (v) =>
+  Number.isFinite(Number(v)) ? Math.max(10, Math.min(120, Math.round(Number(v) / 5) * 5)) : 40;
 
 class DnartsControlSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
@@ -261,6 +266,31 @@ class DnartsControlSettingTab extends PluginSettingTab {
         });
       });
 
+    new Setting(containerEl)
+      .setName('Two-finger Swipe to Switch Panes')
+      .setDesc('While in Focus Mode, swipe horizontally with two fingers to move left/right between isolated panes in fixed spatial order.')
+      .addToggle((tg) => {
+        tg.setValue(this.plugin.settings.swipeFocus).onChange(async (value) => {
+          this.plugin.settings.swipeFocus = value;
+          await this.plugin.saveData(this.plugin.settings);
+        });
+      });
+
+    const deadzoneSetting = new Setting(containerEl)
+      .setName('Swipe Deadzone (px)')
+      .setDesc('Horizontal distance ignored before a two-finger swipe starts moving or switching panes (10–120px, default 40px). Higher = less accidental switching.');
+    const deadzoneVal = deadzoneSetting.controlEl.createSpan({ cls: 'dnarts-control-value' });
+    deadzoneVal.textContent = this.plugin.settings.swipeDeadzone + 'px';
+    deadzoneSetting.addSlider((sl) => {
+      sl.setLimits(10, 120, 5)
+        .setValue(this.plugin.settings.swipeDeadzone)
+        .onChange(async (value) => {
+          this.plugin.settings.swipeDeadzone = clampDeadzone(value);
+          deadzoneVal.textContent = this.plugin.settings.swipeDeadzone + 'px';
+          await this.plugin.saveData(this.plugin.settings);
+        });
+    });
+
     new Setting(containerEl).setName('Companion Plugins & Theme').setHeading();
     const links = [
       ['Dnarts Theme', 'Swiss / Bauhaus theme with embedded Hebrew fonts and live scaling.', 'https://github.com/Dnarts/dnarts-theme'],
@@ -291,6 +321,7 @@ module.exports = class DnartsThemeControl extends Plugin {
       brightnessDark: clampBrightness(saved.brightnessDark ?? DEFAULT_SETTINGS.brightnessDark),
       lineWidth: clampLineWidth(saved.lineWidth ?? DEFAULT_SETTINGS.lineWidth),
       focusWidth: clampFocusWidth(saved.focusWidth ?? DEFAULT_SETTINGS.focusWidth),
+      swipeDeadzone: clampDeadzone(saved.swipeDeadzone ?? DEFAULT_SETTINGS.swipeDeadzone),
       focusWidthHtml: Number.isFinite(Number(saved.focusWidthHtml))
         ? Math.max(400, Math.min(1000, Math.round(Number(saved.focusWidthHtml) / 100) * 100))
         : DEFAULT_SETTINGS.focusWidthHtml,
@@ -300,8 +331,12 @@ module.exports = class DnartsThemeControl extends Plugin {
     this.watchedWebviews = new WeakSet();
     this.webviewRaf = 0;
     this.focusedTabGroup = null;
+    this.focusPanesOrder = [];
     this.pinchCooldown = 0;
     this.pinchAccum = 0;
+    this.swipeAccumX = 0;
+    this.swipeCooldown = 0;
+    this.swipeResetTimer = 0;
 
     this.addSettingTab(new DnartsControlSettingTab(this.app, this));
     this.buildStatusBar();
@@ -337,6 +372,9 @@ module.exports = class DnartsThemeControl extends Plugin {
     });
     setIcon(this.focusBtn, 'maximize-2');
     this.registerDomEvent(this.focusBtn, 'click', () => this.toggleFocusPane());
+
+    // Spatial pane indicator dots (shown only during Focus Mode)
+    this.dotsWrap = this.item.createSpan({ cls: 'dnarts-control-dots' });
 
     // Brightness slider group (separate values for Light & Dark)
     this.brightnessWrap = this.item.createSpan({ cls: 'dnarts-control-brightness' });
@@ -415,6 +453,16 @@ module.exports = class DnartsThemeControl extends Plugin {
       name: 'Toggle focus mode (expand active pane)',
       callback: () => this.toggleFocusPane(),
     });
+    this.addCommand({
+      id: 'focus-next-pane',
+      name: 'Focus Mode: Next pane (right)',
+      callback: () => this.stepFocusPane(1),
+    });
+    this.addCommand({
+      id: 'focus-prev-pane',
+      name: 'Focus Mode: Previous pane (left)',
+      callback: () => this.stepFocusPane(-1),
+    });
   }
 
   handlePinch(deltaY, tabGroup) {
@@ -445,14 +493,155 @@ module.exports = class DnartsThemeControl extends Plugin {
     return false;
   }
 
+  hasHorizontalScroll(target) {
+    let el = target instanceof Element ? target : null;
+    while (el && el !== document.body) {
+      if (el.scrollWidth > el.clientWidth + 4) {
+        const overflowX = getComputedStyle(el).overflowX;
+        if (overflowX === 'auto' || overflowX === 'scroll') return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  resetSwipeOffset() {
+    this.swipeAccumX = 0;
+    document.body.classList.remove('dnarts-swiping');
+    document.body.style.setProperty('--dnarts-swipe-x', '0px');
+  }
+
+  handleHorizontalSwipe(deltaX, deltaY, target) {
+    if (!this.settings.swipeFocus || !this.focusedTabGroup) return false;
+    if (this.focusPanesOrder.length < 2) return false;
+    if (document.querySelector('.modal-container, .menu')) return false;
+    if (target && this.hasHorizontalScroll(target)) return false;
+
+    const dx = Number(deltaX);
+    const dy = Number(deltaY);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+
+    const now = Date.now();
+    if (now < this.swipeCooldown) return true;
+
+    // Strict horizontal dominance so vertical/diagonal reading scroll is never hijacked
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    if (absY > absX * 0.38) {
+      if (this.swipeAccumX !== 0) {
+        clearTimeout(this.swipeResetTimer);
+        this.resetSwipeOffset();
+      }
+      return false;
+    }
+    if (absX < 8 || absX < absY * 2.6) return false;
+
+    this.swipeAccumX += dx;
+
+    // Configurable deadzone: stay completely still until horizontal movement crosses DEADZONE
+    const DEADZONE = clampDeadzone(this.settings.swipeDeadzone);
+    const snapThreshold = DEADZONE + 75;
+    const flickDelta = Math.max(25, Math.round(DEADZONE * 0.9));
+    const flickMinAccum = DEADZONE + 35;
+    const absAccum = Math.abs(this.swipeAccumX);
+    if (absAccum > DEADZONE) {
+      const effective = Math.sign(this.swipeAccumX) * (absAccum - DEADZONE);
+      const previewOffset = Math.max(-72, Math.min(72, -effective * 0.85));
+      document.body.classList.add('dnarts-swiping');
+      document.body.style.setProperty('--dnarts-swipe-x', `${previewOffset.toFixed(1)}px`);
+    }
+
+    clearTimeout(this.swipeResetTimer);
+    this.swipeResetTimer = setTimeout(() => {
+      this.resetSwipeOffset();
+    }, 170);
+
+    // Snap on either deliberate horizontal travel or strong flick
+    const flickRight = dx >= flickDelta && this.swipeAccumX >= flickMinAccum;
+    const flickLeft = dx <= -flickDelta && this.swipeAccumX <= -flickMinAccum;
+    if (this.swipeAccumX >= snapThreshold || flickRight) {
+      clearTimeout(this.swipeResetTimer);
+      this.swipeCooldown = now + 520;
+      this.stepFocusPane(1, true);
+      return true;
+    }
+    if (this.swipeAccumX <= -snapThreshold || flickLeft) {
+      clearTimeout(this.swipeResetTimer);
+      this.swipeCooldown = now + 520;
+      this.stepFocusPane(-1, true);
+      return true;
+    }
+    return absAccum > DEADZONE;
+  }
+
+  stepFocusPane(dir, animate = false) {
+    if (!this.focusedTabGroup) return;
+    if (this.focusPanesOrder.length < 2) return;
+    const idx = this.focusPanesOrder.indexOf(this.focusedTabGroup);
+    if (idx < 0) return;
+    const len = this.focusPanesOrder.length;
+    const nextIdx = (idx + dir + len) % len;
+    if (nextIdx === idx) {
+      this.resetSwipeOffset();
+      return;
+    }
+    const nextPane = this.focusPanesOrder[nextIdx];
+    if (nextPane && nextPane.isConnected) {
+      this.swipeAccumX = 0;
+      if (animate) {
+        // Place incoming pane slightly off-center in the swipe direction, then ease smoothly to 0px
+        document.body.classList.add('dnarts-swiping');
+        document.body.style.setProperty('--dnarts-swipe-x', `${dir > 0 ? 44 : -44}px`);
+        this.setFocusPane(nextPane);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            document.body.classList.remove('dnarts-swiping');
+            document.body.style.setProperty('--dnarts-swipe-x', '0px');
+          });
+        });
+      } else {
+        this.resetSwipeOffset();
+        this.setFocusPane(nextPane);
+      }
+    }
+  }
+
+  renderPaneDots() {
+    if (!this.dotsWrap) return;
+    this.dotsWrap.empty();
+    if (!this.focusedTabGroup || this.focusPanesOrder.length < 2) return;
+    this.focusPanesOrder.forEach((pane, idx) => {
+      const dot = this.dotsWrap.createEl('button', {
+        cls: 'dnarts-control-pane-dot' + (pane === this.focusedTabGroup ? ' is-active' : ''),
+        attr: {
+          type: 'button',
+          'aria-label': `Switch to pane ${idx + 1}`,
+          title: `Pane ${idx + 1} of ${this.focusPanesOrder.length}`,
+        },
+      });
+      dot.addEventListener('click', () => {
+        if (pane.isConnected) this.setFocusPane(pane);
+      });
+    });
+  }
+
   registerFocusGestures() {
     // Trackpad pinch-out (ctrlKey + deltaY < 0) expands pane under cursor;
     // pinch-in (ctrlKey + deltaY > 0) restores all panes.
+    // Two-finger horizontal swipe while in Focus Mode switches between panes in fixed left-to-right order.
     this.registerDomEvent(window, 'wheel', (evt) => {
-      if (!this.settings.pinchFocus || !evt.ctrlKey) return;
-      const tabGroup = evt.target instanceof Element ? evt.target.closest('.workspace-tabs') : null;
-      if (this.handlePinch(evt.deltaY, tabGroup)) {
-        evt.preventDefault();
+      if (evt.ctrlKey) {
+        if (!this.settings.pinchFocus) return;
+        const tabGroup = evt.target instanceof Element ? evt.target.closest('.workspace-tabs') : null;
+        if (this.handlePinch(evt.deltaY, tabGroup)) {
+          evt.preventDefault();
+        }
+        return;
+      }
+      if (this.focusedTabGroup && this.settings.swipeFocus) {
+        if (this.handleHorizontalSwipe(evt.deltaX, evt.deltaY, evt.target)) {
+          evt.preventDefault();
+        }
       }
     }, { passive: false, capture: true });
 
@@ -483,6 +672,19 @@ module.exports = class DnartsThemeControl extends Plugin {
 
   setFocusPane(tabGroup) {
     if (!tabGroup) return;
+    if (!this.focusedTabGroup) {
+      // Snapshot currently visible tab groups left-to-right so spatial order never shifts
+      const visible = [...document.querySelectorAll('.workspace-tabs')]
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 40 && r.height > 40;
+        })
+        .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+      this.focusPanesOrder = visible.includes(tabGroup) ? visible : [tabGroup];
+    } else if (!this.focusPanesOrder.includes(tabGroup)) {
+      this.focusPanesOrder.push(tabGroup);
+    }
+
     if (this.focusedTabGroup && this.focusedTabGroup !== tabGroup) {
       this.focusedTabGroup.classList.remove('dnarts-focus-pane');
     }
@@ -490,20 +692,25 @@ module.exports = class DnartsThemeControl extends Plugin {
     tabGroup.classList.add('dnarts-focus-pane');
     document.body.classList.add('dnarts-focus-mode');
     document.body.style.setProperty('--dnarts-focus-width', `${this.settings.focusWidth}px`);
+    document.body.style.setProperty('--dnarts-focus-width-html', `${this.settings.focusWidthHtml}px`);
     if (this.focusBtn) {
       this.focusBtn.classList.add('is-active');
       this.focusBtn.empty();
       setIcon(this.focusBtn, 'minimize-2');
       this.focusBtn.title = 'Restore all panes (Esc or pinch in)';
     }
+    this.renderPaneDots();
     this.scheduleWebviews();
   }
 
   exitFocusMode() {
+    clearTimeout(this.swipeResetTimer);
+    this.resetSwipeOffset();
     if (this.focusedTabGroup) {
       this.focusedTabGroup.classList.remove('dnarts-focus-pane');
       this.focusedTabGroup = null;
     }
+    this.focusPanesOrder = [];
     document.body.querySelectorAll('.dnarts-focus-pane').forEach((el) => el.classList.remove('dnarts-focus-pane'));
     document.body.classList.remove('dnarts-focus-mode');
     if (this.focusBtn) {
@@ -512,6 +719,7 @@ module.exports = class DnartsThemeControl extends Plugin {
       setIcon(this.focusBtn, 'maximize-2');
       this.focusBtn.title = 'Focus active pane (or pinch out on trackpad)';
     }
+    this.renderPaneDots();
     this.scheduleWebviews();
   }
 
@@ -616,6 +824,8 @@ module.exports = class DnartsThemeControl extends Plugin {
 
     body.style.setProperty('--dnarts-text-ink', inkExpr);
     body.style.setProperty('--dnarts-text-mid', midExpr);
+    body.style.setProperty('--dnarts-media-brightness', String(value / 100));
+    body.classList.toggle('dnarts-media-dim', value < 100);
     body.style.removeProperty('--dnarts-brightness-light');
     body.style.removeProperty('--dnarts-brightness-dark');
 
@@ -642,6 +852,7 @@ module.exports = class DnartsThemeControl extends Plugin {
     if (this.isDnartsActive() && value !== 100) {
       const ink = this.resolveCssColor(document.body.style.getPropertyValue('--dnarts-text-ink') || 'var(--dnarts-ink)');
       const mid = this.resolveCssColor(document.body.style.getPropertyValue('--dnarts-text-mid') || 'var(--dnarts-mid)');
+      const mediaRatio = (value / 100).toFixed(2);
       if (ink && mid) {
         parts.push(`
 html {
@@ -666,6 +877,18 @@ h6:not(.hero *):not(#game *):not(#play *) {
 small:not(.hero *):not(#game *):not(#play *),
 .small:not(.hero *):not(#game *):not(#play *) {
   color: ${mid} !important;
+}
+img,
+svg,
+canvas,
+video,
+object,
+embed {
+  filter: brightness(${mediaRatio}) !important;
+}
+button svg,
+.sb-btn svg {
+  filter: none !important;
 }`);
       }
     }
@@ -701,9 +924,12 @@ main {
         this.registerDomEvent(wv, 'dom-ready', reapply);
         this.registerDomEvent(wv, 'did-finish-load', reapply);
         this.registerDomEvent(wv, 'ipc-message', (evt) => {
-          if (evt.channel !== 'dnarts:pinch') return;
-          const tabGroup = wv.closest('.workspace-tabs');
-          this.handlePinch(evt.args?.[0], tabGroup);
+          if (evt.channel === 'dnarts:pinch') {
+            const tabGroup = wv.closest('.workspace-tabs');
+            this.handlePinch(evt.args?.[0], tabGroup);
+          } else if (evt.channel === 'dnarts:hswipe') {
+            this.handleHorizontalSwipe(evt.args?.[0], evt.args?.[1], null);
+          }
         });
       }
       this.applyCssToWebview(wv, css);
@@ -749,9 +975,13 @@ main {
     for (const cls of ALL_CLASSES) body.classList.remove(cls);
 
     if (!active) {
+      body.classList.remove('dnarts-media-dim');
       body.style.removeProperty('--dnarts-line-width');
+      body.style.removeProperty('--dnarts-focus-width');
+      body.style.removeProperty('--dnarts-focus-width-html');
       body.style.removeProperty('--dnarts-text-ink');
       body.style.removeProperty('--dnarts-text-mid');
+      body.style.removeProperty('--dnarts-media-brightness');
       body.style.removeProperty('--dnarts-brightness-light');
       body.style.removeProperty('--dnarts-brightness-dark');
       return;
@@ -780,13 +1010,17 @@ main {
     this.exitFocusMode();
     this.clearAllWebviews();
     const body = document.body;
+    body.classList.remove('dnarts-media-dim');
     for (const cls of ALL_CLASSES) body.classList.remove(cls);
     body.style.removeProperty('--dnarts-line-width');
     body.style.removeProperty('--dnarts-focus-width');
     body.style.removeProperty('--dnarts-focus-width-html');
     body.style.removeProperty('--dnarts-text-ink');
     body.style.removeProperty('--dnarts-text-mid');
+    body.style.removeProperty('--dnarts-media-brightness');
     body.style.removeProperty('--dnarts-brightness-light');
     body.style.removeProperty('--dnarts-brightness-dark');
   }
 };
+
+/* nosourcemap */
