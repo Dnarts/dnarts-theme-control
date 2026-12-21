@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const source = fs.readFileSync('src/plugin.js', 'utf8');
 const moduleStub = {};
 Function('require', 'module', source)(() => ({Plugin:class {},PluginSettingTab:class {}}), moduleStub);
-const mirror = Function('document','getComputedStyle','CSSStyleRule','CSSMediaRule','CSSSupportsRule',
+const mirror = Function('CSSScopeRule','document','getComputedStyle','CSSStyleRule','CSSMediaRule','CSSSupportsRule',
   source.slice(source.indexOf('function lessonForegroundRules'),source.indexOf('const PALETTES'))+';return lessonForegroundRules()');
 test('preserve backgrounds, active states and media queries',()=>{
   class Rule {
@@ -14,7 +14,8 @@ test('preserve backgrounds, active states and media queries',()=>{
   const rule = new Rule('background: var(--accent); border: 1px solid var(--rule) !important; color: var(--accent); outline: 1px solid #fff; box-shadow: inset 0 -4px var(--accent);');
   const media=Object.assign(new Media(),{conditionText:'(max-width: 700px)',cssRules:[rule]});
   const doc={documentElement:{hasAttribute:()=>true},styleSheets:[{media:{mediaText:''},cssRules:[media]}]};
-  const css=mirror(doc,()=>({getPropertyValue:()=>'#111'}),Rule,Media,class {});
+  const css=mirror(class {},doc,()=>({getPropertyValue:()=>'#111'}),Rule,Media,class {});
+  assert.match(css,/^@scope \(:root\)/);
   assert.match(css,/@media .*\.card:hover/);
   assert.equal(css.match(/color-mix/g).length,4);
   assert.match(css,/!important/);

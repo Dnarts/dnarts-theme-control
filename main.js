@@ -44,7 +44,9 @@ function lessonForegroundRules() {
       css += sheet.media.mediaText ? '@media ' + sheet.media.mediaText + '{' + rules + '}' : rules;
     } catch { /* Cross-origin stylesheets are not readable. */ }
   }
-  return css;
+  // Electron can place inserted sheets before the lesson. Scope proximity
+  // breaks specificity ties without overriding more specific lesson states.
+  return css && typeof CSSScopeRule !== 'undefined' ? '@scope (:root) {\n' + css + '}' : css;
 }
 
 const PALETTES = [
@@ -376,7 +378,7 @@ module.exports = class DnartsThemeControl extends Plugin {
     this.lessonRules = new WeakMap();
     this.pendingStyles = new WeakMap();
     this.watchedWebviews = new WeakSet();
-    this.webviewRaf = 0;
+    this.webviewTimer = 0;
     this.focusedTabGroup = null;
     this.focusPanesOrder = [];
     this.pinchCooldown = 0;
@@ -986,11 +988,12 @@ main {
   }
 
   scheduleWebviews() {
-    if (this.webviewRaf) return;
-    this.webviewRaf = requestAnimationFrame(() => {
-      this.webviewRaf = 0;
+    if (this.webviewTimer) return;
+    // Animation frames pause when Obsidian is hidden during a plugin reload.
+    this.webviewTimer = setTimeout(() => {
+      this.webviewTimer = 0;
       this.syncWebviews();
-    });
+    }, 16);
   }
 
   syncWebviews() {
@@ -1056,9 +1059,9 @@ main {
 
   clearAllWebviews() {
     this.pendingStyles = new WeakMap();
-    if (this.webviewRaf) {
-      cancelAnimationFrame(this.webviewRaf);
-      this.webviewRaf = 0;
+    if (this.webviewTimer) {
+      clearTimeout(this.webviewTimer);
+      this.webviewTimer = 0;
     }
     for (const wv of document.querySelectorAll('webview')) {
       const prevKey = this.webviewCssKeys.get(wv);
