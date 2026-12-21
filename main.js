@@ -337,6 +337,8 @@ module.exports = class DnartsThemeControl extends Plugin {
     this.swipeAccumX = 0;
     this.swipeCooldown = 0;
     this.swipeResetTimer = 0;
+    this.swipeLocked = false;
+    this.swipeUnlockTimer = 0;
 
     this.addSettingTab(new DnartsControlSettingTab(this.app, this));
     this.buildStatusBar();
@@ -522,6 +524,15 @@ module.exports = class DnartsThemeControl extends Plugin {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
 
     const now = Date.now();
+    // Gesture latch: after switching, ignore the rest of this flick's momentum
+    // until horizontal wheel events pause for 160ms.
+    if (this.swipeLocked) {
+      clearTimeout(this.swipeUnlockTimer);
+      this.swipeUnlockTimer = setTimeout(() => {
+        this.swipeLocked = false;
+      }, 160);
+      return true;
+    }
     if (now < this.swipeCooldown) return true;
 
     // Strict horizontal dominance so vertical/diagonal reading scroll is never hijacked
@@ -536,6 +547,10 @@ module.exports = class DnartsThemeControl extends Plugin {
     }
     if (absX < 8 || absX < absY * 2.6) return false;
 
+    // Reset accumulated distance if user reverses horizontal direction mid-gesture
+    if (this.swipeAccumX !== 0 && Math.sign(dx) !== Math.sign(this.swipeAccumX)) {
+      this.swipeAccumX = 0;
+    }
     this.swipeAccumX += dx;
 
     // Configurable deadzone: stay completely still until horizontal movement crosses DEADZONE
@@ -561,13 +576,23 @@ module.exports = class DnartsThemeControl extends Plugin {
     const flickLeft = dx <= -flickDelta && this.swipeAccumX <= -flickMinAccum;
     if (this.swipeAccumX >= snapThreshold || flickRight) {
       clearTimeout(this.swipeResetTimer);
-      this.swipeCooldown = now + 520;
+      this.swipeCooldown = now + 650;
+      this.swipeLocked = true;
+      clearTimeout(this.swipeUnlockTimer);
+      this.swipeUnlockTimer = setTimeout(() => {
+        this.swipeLocked = false;
+      }, 160);
       this.stepFocusPane(1, true);
       return true;
     }
     if (this.swipeAccumX <= -snapThreshold || flickLeft) {
       clearTimeout(this.swipeResetTimer);
-      this.swipeCooldown = now + 520;
+      this.swipeCooldown = now + 650;
+      this.swipeLocked = true;
+      clearTimeout(this.swipeUnlockTimer);
+      this.swipeUnlockTimer = setTimeout(() => {
+        this.swipeLocked = false;
+      }, 160);
       this.stepFocusPane(-1, true);
       return true;
     }
@@ -705,6 +730,8 @@ module.exports = class DnartsThemeControl extends Plugin {
 
   exitFocusMode() {
     clearTimeout(this.swipeResetTimer);
+    clearTimeout(this.swipeUnlockTimer);
+    this.swipeLocked = false;
     this.resetSwipeOffset();
     if (this.focusedTabGroup) {
       this.focusedTabGroup.classList.remove('dnarts-focus-pane');
