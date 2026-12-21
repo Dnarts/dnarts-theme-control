@@ -35,3 +35,15 @@ test('a slow CSS insertion cannot override a later slider update',async()=>{
   await p.applyCssToWebview(guest,'');
   assert.deepEqual(removed,['first','last']);
 });
+
+test('a distinct top edge does not leave the three other edges undimmed',()=>{
+  class Rule {}
+  const rule=Object.assign(new Rule(),{selectorText:'section.panel',style:{
+    cssText:'border-right-color: ; border-right-width: ; border-left-color: ; border-bottom-color: ; border-top: 3px solid var(--rule); background: var(--paper);'
+  }});
+  const doc={documentElement:{hasAttribute:()=>true},styleSheets:[{media:{mediaText:''},cssRules:[rule]}]};
+  const css=mirror(class {},doc,()=>({getPropertyValue:()=>'#111'}),Rule,class {},class {});
+  assert.equal(css.match(/var\(--line\)/g).length,3);
+  assert.match(css,/border-top:3px solid color-mix\(in srgb, var\(--rule\)/);
+  assert.doesNotMatch(css,/border-right-width|background/);
+});

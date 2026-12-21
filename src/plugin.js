@@ -11,6 +11,18 @@ function lessonForegroundRules() {
   const scoped = typeof CSSScopeRule !== 'undefined';
   const token = /var\(--[\w-]+\)|#[a-f\d]{3,8}\b|\brgb\([^()]+\)/gi;
   const mix = color => 'color-mix(in srgb, ' + color + ' var(--dnarts-lesson-level), var(--paper))';
+  // Chromium serializes the remaining sides of a variable border as
+  // empty longhands after a single edge is overridden. Recover only the
+  // missing color using the lesson palette. Never rewrite widths or fills.
+  function sideColor(selector) {
+    if (/\.(correct|good)\b/.test(selector)) return '--green';
+    if (/\.(wrong|miss)\b/.test(selector)) return '--red';
+    if (/\[aria-pressed="true"\]|\.is-merge\b/.test(selector)) return '--blue';
+    if (/:hover\b|\.(hero|vis-study|wip-card)\b|#qa-he-dictionary\b/.test(selector)) return '--rule';
+    if (/\.qz-plate\b/.test(selector)) return '--qz-l';
+    if (/#pgCover\b/.test(selector)) return '--swiss-rule';
+    return '--line';
+  }
   function mirror(rules) {
     let css = '';
     for (const rule of rules) {
@@ -28,6 +40,12 @@ function lessonForegroundRules() {
         const prop = declaration.slice(0, colon).trim();
         if (!/^(?:color|border(?:-(?:left|right|top|bottom|block|inline)(?:-start|-end)?)?(?:-color)?|outline(?:-color)?|box-shadow|text-decoration-color|column-rule(?:-color)?)$/.test(prop)) continue;
         const value = declaration.slice(colon + 1).trim();
+        if (/^border-(left|right|top|bottom)-color$/.test(prop) &&
+            (!value || value === '!important')) {
+          const color = 'var(' + sideColor(rule.selectorText) + ')';
+          body += prop + ':' + mix(color) + (value ? ' !important' : '') + ';';
+          continue;
+        }
         if (!value || /[{}"'\\]|url\(|image\(/i.test(value)) continue;
         // Keep cascade resets, transparent borders and inherited currentColor.
         const dim = value.replace(token, mix);
