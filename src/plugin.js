@@ -8,6 +8,7 @@ function lessonForegroundRules() {
   const root = document.documentElement;
   if (!root.hasAttribute('data-qa-theme') ||
       !getComputedStyle(root).getPropertyValue('--paper').trim()) return '';
+  const scoped = typeof CSSScopeRule !== 'undefined';
   const token = /var\(--[\w-]+\)|#[a-f\d]{3,8}\b|\brgb\([^()]+\)/gi;
   const mix = color => 'color-mix(in srgb, ' + color + ' var(--dnarts-lesson-level), var(--paper))';
   function mirror(rules) {
@@ -32,7 +33,13 @@ function lessonForegroundRules() {
         const dim = value.replace(token, mix);
         body += prop + ':' + dim + ';';
       }
-      if (body) css += rule.selectorText + '{' + body + '}\n';
+      if (!body) continue;
+      // In @scope a bare html ancestor would match only descendants of
+      // the root. Mark it explicitly without changing specificity.
+      const selector = scoped ? rule.selectorText.replace(
+        /(^|,\s*)(html|:root)(?![\w-])/gi, '$1$2:where(:scope)'
+      ) : rule.selectorText;
+      css += selector + '{' + body + '}\n';
     }
     return css;
   }
@@ -46,7 +53,7 @@ function lessonForegroundRules() {
   }
   // Electron can place inserted sheets before the lesson. Scope proximity
   // breaks specificity ties without overriding more specific lesson states.
-  return css && typeof CSSScopeRule !== 'undefined' ? '@scope (:root) {\n' + css + '}' : css;
+  return css && scoped ? '@scope (:root) {\n' + css + '}' : css;
 }
 
 const PALETTES = [

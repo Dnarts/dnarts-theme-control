@@ -8,7 +8,7 @@ const mirror = Function('CSSScopeRule','document','getComputedStyle','CSSStyleRu
   source.slice(source.indexOf('function lessonForegroundRules'),source.indexOf('const PALETTES'))+';return lessonForegroundRules()');
 test('preserve backgrounds, active states and media queries',()=>{
   class Rule {
-    constructor(cssText){this.selectorText='.card:hover';this.style={cssText};}
+    constructor(cssText){this.selectorText='.card:hover, html[data-qa-theme="dark"] .panel, :root .card';this.style={cssText};}
   }
   class Media {}
   const rule = new Rule('background: var(--accent); border: 1px solid var(--rule) !important; color: var(--accent); outline: 1px solid #fff; box-shadow: inset 0 -4px var(--accent);');
@@ -16,6 +16,7 @@ test('preserve backgrounds, active states and media queries',()=>{
   const doc={documentElement:{hasAttribute:()=>true},styleSheets:[{media:{mediaText:''},cssRules:[media]}]};
   const css=mirror(class {},doc,()=>({getPropertyValue:()=>'#111'}),Rule,Media,class {});
   assert.match(css,/^@scope \(:root\)/);
+  assert.ok(css.includes('html:where(:scope)[data-qa-theme="dark"] .panel, :root:where(:scope) .card'));
   assert.match(css,/@media .*\.card:hover/);
   assert.equal(css.match(/color-mix/g).length,4);
   assert.match(css,/!important/);
