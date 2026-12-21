@@ -2,6 +2,51 @@
 
 const { Plugin, PluginSettingTab, Setting, Menu, Notice, setIcon } = require('obsidian');
 
+// Read only the lesson's CSS rules in its own renderer. Never interpolate
+// document data into the script or modify the lesson's DOM or files.
+function lessonForegroundRules() {
+  const root = document.documentElement;
+  if (!root.hasAttribute('data-qa-theme') ||
+      !getComputedStyle(root).getPropertyValue('--paper').trim()) return '';
+  const token = /var\(--[\w-]+\)|#[a-f\d]{3,8}\b|\brgb\([^()]+\)/gi;
+  const mix = color => 'color-mix(in srgb, ' + color + ' var(--dnarts-lesson-level), var(--paper))';
+  function mirror(rules) {
+    let css = '';
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule || rule instanceof CSSSupportsRule) {
+        const inner = mirror(rule.cssRules);
+        if (inner) css += (rule instanceof CSSMediaRule ? '@media ' : '@supports ') +
+          rule.conditionText + '{' + inner + '}';
+        continue;
+      }
+      if (!(rule instanceof CSSStyleRule)) continue;
+      let body = '';
+      // CSSOM longhands are empty for shorthands containing var().
+      for (const declaration of rule.style.cssText.split(';')) {
+        const colon = declaration.indexOf(':');
+        const prop = declaration.slice(0, colon).trim();
+        if (!/^(?:color|border(?:-(?:left|right|top|bottom|block|inline)(?:-start|-end)?)?(?:-color)?|outline(?:-color)?|box-shadow|text-decoration-color|column-rule(?:-color)?)$/.test(prop)) continue;
+        const value = declaration.slice(colon + 1).trim();
+        if (!value || /[{}"'\\]|url\(|image\(/i.test(value)) continue;
+        // Keep cascade resets, transparent borders and inherited currentColor.
+        const dim = value.replace(token, mix);
+        body += prop + ':' + dim + ';';
+      }
+      if (body) css += rule.selectorText + '{' + body + '}\n';
+    }
+    return css;
+  }
+  let css = '';
+  for (const sheet of document.styleSheets) {
+    if (sheet.disabled) continue;
+    try {
+      const rules = mirror(sheet.cssRules);
+      css += sheet.media.mediaText ? '@media ' + sheet.media.mediaText + '{' + rules + '}' : rules;
+    } catch { /* Cross-origin stylesheets are not readable. */ }
+  }
+  return css;
+}
+
 const PALETTES = [
   ['dnarts-bauhaus', '01 · Bauhaus (Dark) / Braun (Light)', 'Bauhaus', 'Braun'],
   ['dnarts-braun', '02 · Braun (Dark) / Bauhaus (Light)', 'Braun', 'Bauhaus'],
@@ -160,8 +205,8 @@ class DnartsControlSettingTab extends PluginSettingTab {
       });
     };
 
-    addBrightness('light', 'Text Brightness (Light Mode)', 'Adjust font brightness/contrast in Light mode (30%–100%). Backgrounds stay unchanged.');
-    addBrightness('dark', 'Text Brightness (Dark Mode)', 'Adjust font brightness/contrast in Dark mode (30%–100%). Backgrounds stay unchanged.');
+    addBrightness('light', 'Text Brightness (Light Mode)', 'Adjust text, media and lesson line brightness in Light mode (30%–100%). Backgrounds stay unchanged.');
+    addBrightness('dark', 'Text Brightness (Dark Mode)', 'Adjust text, media and lesson line brightness in Dark mode (30%–100%). Backgrounds stay unchanged.');
 
     new Setting(containerEl).setName('Layout & Status Bar').setHeading();
 
@@ -328,6 +373,8 @@ module.exports = class DnartsThemeControl extends Plugin {
     };
 
     this.webviewCssKeys = new WeakMap();
+    this.lessonRules = new WeakMap();
+    this.pendingStyles = new WeakMap();
     this.watchedWebviews = new WeakSet();
     this.webviewRaf = 0;
     this.focusedTabGroup = null;
@@ -872,7 +919,7 @@ module.exports = class DnartsThemeControl extends Plugin {
     return resolved;
   }
 
-  buildWebviewBrightnessCSS() {
+  buildWebviewBrightnessCSS(rules = '') {
     const parts = [];
     const isLight = this.mode === 'light';
     const value = isLight ? this.settings.brightnessLight : this.settings.brightnessDark;
@@ -881,7 +928,10 @@ module.exports = class DnartsThemeControl extends Plugin {
       const mid = this.resolveCssColor(document.body.style.getPropertyValue('--dnarts-text-mid') || 'var(--dnarts-mid)');
       const mediaRatio = (value / 100).toFixed(2);
       if (ink && mid) {
-        parts.push(`
+        if (rules) {
+          parts.push(':root { --dnarts-lesson-level: ' + value + '%; }\n' + rules);
+        } else {
+          parts.push(`
 html {
   --ink: ${ink} !important;
   --mid: ${mid} !important;
@@ -904,7 +954,9 @@ h6:not(.hero *):not(#game *):not(#play *) {
 small:not(.hero *):not(#game *):not(#play *),
 .small:not(.hero *):not(#game *):not(#play *) {
   color: ${mid} !important;
-}
+}`);
+        }
+        parts.push(`
 img,
 svg,
 canvas,
@@ -947,7 +999,10 @@ main {
     for (const wv of webviews) {
       if (!this.watchedWebviews.has(wv)) {
         this.watchedWebviews.add(wv);
-        const reapply = () => this.applyCssToWebview(wv, this.buildWebviewBrightnessCSS());
+        const reapply = () => {
+          this.lessonRules.delete(wv);
+          this.applyCssToWebview(wv, this.buildWebviewBrightnessCSS());
+        };
         this.registerDomEvent(wv, 'dom-ready', reapply);
         this.registerDomEvent(wv, 'did-finish-load', reapply);
         this.registerDomEvent(wv, 'ipc-message', (evt) => {
@@ -965,21 +1020,42 @@ main {
 
   async applyCssToWebview(wv, css) {
     if (!wv || typeof wv.insertCSS !== 'function' || typeof wv.removeInsertedCSS !== 'function') return;
-    const prevKey = this.webviewCssKeys.get(wv);
-    if (prevKey) {
-      this.webviewCssKeys.delete(wv);
-      try {
-        await wv.removeInsertedCSS(prevKey);
-      } catch {}
-    }
-    if (!css) return;
+    const ticket = {};
+    this.pendingStyles.set(wv, ticket);
+    const current = () => this.pendingStyles.get(wv) === ticket;
     try {
-      const key = await wv.insertCSS(css);
+      const url = wv.getURL?.() || '';
+      if (css && css.includes("--ink:") && /^https:\/\/v-[a-f0-9]+\.invalid\//i.test(url) && wv.executeJavaScript) {
+        let entry = this.lessonRules.get(wv);
+        if (!entry || entry.url !== url) {
+          const read = wv.executeJavaScript('(' + lessonForegroundRules.toString() + ')()');
+          entry = { url, rules: Promise.race([
+            read.catch(() => ''),
+            new Promise(resolve => setTimeout(() => resolve(''), 2500))
+          ]) };
+          this.lessonRules.set(wv, entry);
+        }
+        const rules = await entry.rules;
+        if (!current() || wv.getURL() !== url) return;
+        if (typeof rules === 'string' && rules) css = this.buildWebviewBrightnessCSS(rules);
+      }
+    } catch { /* Keep the existing text and media fallback. */ }
+    if (!current()) return;
+    const previous = this.webviewCssKeys.get(wv);
+    try {
+      const key = css ? await wv.insertCSS(css) : null;
+      if (!current()) {
+        if (key) await wv.removeInsertedCSS(key);
+        return;
+      }
       if (key) this.webviewCssKeys.set(wv, key);
-    } catch {}
+      else this.webviewCssKeys.delete(wv);
+      if (previous) await wv.removeInsertedCSS(previous);
+    } catch { /* A closing webview no longer accepts CSS. */ }
   }
 
   clearAllWebviews() {
+    this.pendingStyles = new WeakMap();
     if (this.webviewRaf) {
       cancelAnimationFrame(this.webviewRaf);
       this.webviewRaf = 0;

@@ -14,7 +14,8 @@
 ## Other Features
 
 - **Text & Media Brightness Slider (`30%`–`100%`)** in the status bar — saved separately for **Light** and **Dark** modes (double-click resets to `100%`).
-  - Adjusts **only text/ink color** via `color-mix()` (backgrounds and borders stay untouched) and smoothly dims **images, diagrams, videos, canvases, and SVGs** alongside it.
+  - Adjusts text via `color-mix()` and smoothly dims **images, diagrams, videos, canvases, and SVGs** alongside it.
+  - In Vault HTML Browser lessons marked with `data-qa-theme` and `--paper`, reads available stylesheet rules to adjust text, arrows, borders, outlines and shadows. The original background declarations and lesson files remain unchanged. Inline styles and inaccessible stylesheets may retain their own colors. Other webviews keep the existing text and media controls.
   - Synchronizes with **HTML viewer `<webview>` tabs** (via `insertCSS` / `removeInsertedCSS`) and **Agent Client** chat text.
 - **Full Dnarts Theme Settings** (no Style Settings required):
   - **6 Color Palettes** (12 Light/Dark combinations): `01 Bauhaus / Braun`, `02 Braun / Bauhaus`, `03 Mono`, `04 Blueprint`, `05 Cream`, `06 Coffee`.

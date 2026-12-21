@@ -16,6 +16,7 @@ jobs:
       - run: |
           npm ci --ignore-scripts
           npm run build
+          npm test
           node --check main.js
           git diff --exit-code -- main.js
           test "$GITHUB_REF_NAME" = "$(node -p 'require("./manifest.json").version')"
