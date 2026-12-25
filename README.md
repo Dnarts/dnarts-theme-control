@@ -11,6 +11,16 @@
 - **Double-click any tab header** to toggle Focus Mode, or click the compact status bar button (`⤢`/`⤡`) and pane indicator dots.
 - **Separate Focus Mode widths**: `Notes / Markdown` (`400–1000px`, default `500px`) and `HTML / Agent Client` (`400–1000px`, default `800px`).
 
+## Agent Client on desktop
+
+Enable **HTML and PDF attachments and quotes** in Dnarts Theme Control settings. It is on by default and requires Agent Client. Disable the earlier standalone Agent Client Documents plugin to use the built-in controls.
+
+- In the regular chat pane, type `@` and a file name or extension. Choose a file with Enter, Tab or a click. Cmd-click or Ctrl-click keeps the picker open so you can select several files. Click the last one normally.
+- You can also drag files from the vault into the chat. Agent Client accepts up to ten attachments and passes local file links to the agent. The agent needs access to those files.
+- Select text in Vault HTML Browser or the built-in PDF viewer. Click **?** next to the SVG action in the HTML selection toolbar or in the PDF header to append the passage to the current draft with its source and PDF page numbers. Review the draft before sending. Scans require a text layer for selection.
+
+The integration uses internal APIs tested with Agent Client 0.13.3 and Vault HTML Browser 1.10.2. Updating those plugins may affect compatibility. Embedded and floating chats are outside the scope of this integration.
+
 ## Other Features
 
 - **Text & Media Brightness Slider (`30%`–`100%`)** in the status bar — saved separately for **Light** and **Dark** modes (double-click resets to `100%`).

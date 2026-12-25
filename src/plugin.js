@@ -1,6 +1,6 @@
 'use strict';
 
-const { Plugin, PluginSettingTab, Setting, Menu, Notice, setIcon } = require('obsidian');
+const { Plugin, PluginSettingTab, Setting, Menu, Notice, setIcon, Platform, Scope } = require('obsidian');
 
 // Read only the lesson's CSS rules in its own renderer. Never interpolate
 // document data into the script or modify the lesson's DOM or files.
@@ -121,6 +121,7 @@ const DEFAULT_SETTINGS = {
   brightnessLight: 100,
   brightnessDark: 100,
   showStatusBar: true,
+  agentDocuments: true,
   pinchFocus: true,
   dblclickFocus: true,
   swipeFocus: true,
@@ -363,6 +364,18 @@ class DnartsControlSettingTab extends PluginSettingTab {
         });
     });
 
+    if (Platform.isDesktopApp) {
+      new Setting(containerEl).setName('Agent Client').setHeading();
+      new Setting(containerEl)
+        .setName('HTML and PDF attachments and quotes')
+        .setDesc('Use @ to attach files. Hold Cmd or Ctrl to select several. Quote selected text from Vault HTML Browser or a PDF in your chat draft.')
+        .addToggle(toggle => toggle.setValue(this.plugin.settings.agentDocuments).onChange(async enabled => {
+          this.plugin.settings.agentDocuments = enabled;
+          this.plugin.agentDocuments?.refresh();
+          await this.plugin.saveData(this.plugin.settings);
+        }));
+    }
+
     new Setting(containerEl).setName('Companion Plugins & Theme').setHeading();
     const links = [
       ['Dnarts Theme', 'Swiss / Bauhaus theme with embedded Hebrew fonts and live scaling.', 'https://github.com/Dnarts/dnarts-theme'],
@@ -418,6 +431,7 @@ module.exports = class DnartsThemeControl extends Plugin {
     this.buildStatusBar();
     this.registerCommands();
     this.registerFocusGestures();
+    if (Platform.isDesktopApp) this.agentDocuments = new AgentDocuments(this);
 
     this.registerEvent(this.app.workspace.on('css-change', () => this.sync()));
     this.registerEvent(this.app.workspace.on('layout-change', () => this.scheduleWebviews()));
@@ -1138,6 +1152,7 @@ main {
   }
 
   onunload() {
+    this.agentDocuments?.destroy();
     this.exitFocusMode();
     this.clearAllWebviews();
     const body = document.body;
