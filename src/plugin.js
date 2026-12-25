@@ -111,11 +111,11 @@ const HEBREW_SCALES = [
 ];
 
 const HEADING_LEVELS = [1, 2, 3, 4, 5, 6];
-const DEFAULT_HEADING_SIZES = [60, 100, 100, 100, 100, 100];
+const defaultPercent = level => level === 'title' ? 50 : 100;
 function headingPercent(value, level) {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(30, Math.min(200, Math.round(value)))
-    : DEFAULT_HEADING_SIZES[level - 1];
+    : defaultPercent(level);
 }
 function headingSizes(saved) {
   return HEADING_LEVELS.map(level => headingPercent(saved?.[level - 1], level));
@@ -123,6 +123,7 @@ function headingSizes(saved) {
 
 const DEFAULT_SETTINGS = {
   headingSizes: headingSizes(),
+  inlineTitleSize: defaultPercent('title'),
   palette: 'dnarts-bauhaus',
   typography: 'dnarts-type-grotesk',
   hebrewFont: 'dnarts-he-font-auto',
@@ -174,13 +175,14 @@ class DnartsControlSettingTab extends PluginSettingTab {
     const controls = [];
     new Setting(container).setName('Heading sizes').setHeading();
     const all = new Setting(container)
-      .setName('All Markdown headings')
-      .setDesc('H1 defaults to 60%. H2–H6 keep their original sizes.');
+      .setName('File name and Markdown headings')
+      .setDesc('The file name above a note defaults to 50%. H1–H6 keep their original sizes.');
     const update = async (percent, only) => {
       for (const { level, slider, label } of controls) {
         if (only !== undefined && level !== only) continue;
         const value = headingPercent(percent, level);
-        plugin.settings.headingSizes[level - 1] = value;
+        if (level === 'title') plugin.settings.inlineTitleSize = value;
+        else plugin.settings.headingSizes[level - 1] = value;
         if (slider.getValue() !== value) slider.setValue(value);
         if (label) label.textContent = value + '%';
         slider.sliderEl.setAttribute('aria-valuetext', value + '%');
@@ -189,14 +191,15 @@ class DnartsControlSettingTab extends PluginSettingTab {
       await plugin.saveData(plugin.settings);
     };
     all.addButton(button => button.setButtonText('Defaults')
-      .setTooltip('Reset H1 to 60% and H2–H6 to 100%')
+      .setTooltip('Reset the file name to 50% and H1–H6 to 100%')
       .onClick(() => update()));
     all.addButton(button => button.setButtonText('100%')
-      .setTooltip('Restore all original Dnarts heading sizes')
+      .setTooltip('Restore all original Dnarts sizes including the file name')
       .onClick(() => update(100)));
-    for (const level of HEADING_LEVELS) {
-      const value = plugin.settings.headingSizes[level - 1];
-      const row = new Setting(container).setName('H' + level);
+    for (const level of ['title', ...HEADING_LEVELS]) {
+      const name = level === 'title' ? 'File name' : 'H' + level;
+      const value = level === 'title' ? plugin.settings.inlineTitleSize : plugin.settings.headingSizes[level - 1];
+      const row = new Setting(container).setName(name);
       row.settingEl.addClass('dnarts-heading-control');
       row.addSlider(slider => {
         // Newer versions of Obsidian already render the numeric slider value.
@@ -206,13 +209,13 @@ class DnartsControlSettingTab extends PluginSettingTab {
           row.controlEl.prepend(label);
         }
         slider.setLimits(30, 200, 1).setValue(value);
-        slider.sliderEl.setAttribute('aria-label', 'H' + level + ' size');
+        slider.sliderEl.setAttribute('aria-label', name + ' size');
         slider.sliderEl.setAttribute('aria-valuetext', value + '%');
         slider.onChange(percent => update(percent, level));
         controls.push({ level, slider, label });
       });
       row.addExtraButton(button => button.setIcon('rotate-ccw')
-        .setTooltip('Reset H' + level + ' to ' + DEFAULT_HEADING_SIZES[level - 1] + '%')
+        .setTooltip('Reset ' + name + ' to ' + defaultPercent(level) + '%')
         .onClick(() => update(undefined, level)));
     }
   }
@@ -465,6 +468,7 @@ module.exports = class DnartsThemeControl extends Plugin {
       ...DEFAULT_SETTINGS,
       ...saved,
       headingSizes: headingSizes(saved.headingSizes),
+      inlineTitleSize: headingPercent(saved.inlineTitleSize, 'title'),
       brightnessLight: clampBrightness(saved.brightnessLight ?? DEFAULT_SETTINGS.brightnessLight),
       brightnessDark: clampBrightness(saved.brightnessDark ?? DEFAULT_SETTINGS.brightnessDark),
       lineWidth: clampLineWidth(saved.lineWidth ?? DEFAULT_SETTINGS.lineWidth),
@@ -1204,6 +1208,8 @@ main {
   applyHeadingSizes(active) {
     const { body } = document;
     body.classList.toggle('dnarts-heading-sizes', active);
+    if (active) body.style.setProperty('--dnarts-title-scale', String(this.settings.inlineTitleSize / 100));
+    else body.style.removeProperty('--dnarts-title-scale');
     for (const level of HEADING_LEVELS) {
       const key = '--dnarts-h' + level + '-scale';
       if (active) body.style.setProperty(key, String(this.settings.headingSizes[level - 1] / 100));

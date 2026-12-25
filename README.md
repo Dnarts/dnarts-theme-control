@@ -13,9 +13,9 @@
 
 ## Heading sizes
 
-In **Heading sizes**, adjust Markdown H1 through H6 independently from 30% to 200% of each Dnarts heading size. H1 starts at 60%, making it smaller than the original H2 and H3. H2 through H6 start at 100%. These defaults also apply when upgrading from a version without heading controls.
+In **Heading sizes**, adjust the file name shown above the note and each Markdown level H1 through H6 independently from 30% to 200%. The file name defaults to 50% of the Dnarts inline title size. All six heading levels default to 100%. The plugin preserves saved individual preferences.
 
-**Defaults** restores 60% for H1 and 100% for the other levels. **100%** restores the original Dnarts sizes for all six levels. The reset icon on each row changes only that level. Reading view, Live Preview and source mode share these preferences. The note title, body text and standalone HTML pages keep their own sizes.
+**Defaults** restores these values. **100%** restores the original Dnarts sizes for all seven controls. The reset icon on each row changes only that row. Reading view, Live Preview and source mode share these preferences. Body text, file explorer entries, tab labels and standalone HTML pages keep their own sizes.
 
 ## Agent Client on desktop
 

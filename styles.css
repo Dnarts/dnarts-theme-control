@@ -182,8 +182,9 @@ body.dnarts-focus-mode .dnarts-control-dots {
 }
 
 /* Capture the original theme tokens before scaling them in Markdown only.
-   The inline file title, application UI and embedded HTML keep their own sizes. */
+   Tab titles, the file explorer and embedded HTML keep their own sizes. */
 body.dnarts-heading-sizes {
+  --dnarts-title-base: var(--inline-title-size, 2.15em);
   --dnarts-h1-base: var(--h1-size, 2em);
   --dnarts-h2-base: var(--h2-size, 1.52em);
   --dnarts-h3-base: var(--h3-size, 1.25em);
@@ -193,6 +194,7 @@ body.dnarts-heading-sizes {
 }
 
 body.dnarts-heading-sizes .workspace-leaf-content[data-type="markdown"] {
+  --inline-title-size: calc(var(--dnarts-title-base) * var(--dnarts-title-scale, 1));
   --h1-size: calc(var(--dnarts-h1-base) * var(--dnarts-h1-scale, 1));
   --h2-size: calc(var(--dnarts-h2-base) * var(--dnarts-h2-scale, 1));
   --h3-size: calc(var(--dnarts-h3-base) * var(--dnarts-h3-scale, 1));
