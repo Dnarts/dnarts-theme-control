@@ -110,7 +110,19 @@ const HEBREW_SCALES = [
   ['dnarts-he-scale-150', '1.5 (150%)'],
 ];
 
+const HEADING_LEVELS = [1, 2, 3, 4, 5, 6];
+const DEFAULT_HEADING_SIZES = [60, 100, 100, 100, 100, 100];
+function headingPercent(value, level) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(30, Math.min(200, Math.round(value)))
+    : DEFAULT_HEADING_SIZES[level - 1];
+}
+function headingSizes(saved) {
+  return HEADING_LEVELS.map(level => headingPercent(saved?.[level - 1], level));
+}
+
 const DEFAULT_SETTINGS = {
+  headingSizes: headingSizes(),
   palette: 'dnarts-bauhaus',
   typography: 'dnarts-type-grotesk',
   hebrewFont: 'dnarts-he-font-auto',
@@ -155,6 +167,54 @@ class DnartsControlSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+  }
+
+  renderHeadingSizes(container) {
+    const plugin = this.plugin;
+    const controls = [];
+    new Setting(container).setName('Heading sizes').setHeading();
+    const all = new Setting(container)
+      .setName('All Markdown headings')
+      .setDesc('H1 defaults to 60%. H2–H6 keep their original sizes.');
+    const update = async (percent, only) => {
+      for (const { level, slider, label } of controls) {
+        if (only !== undefined && level !== only) continue;
+        const value = headingPercent(percent, level);
+        plugin.settings.headingSizes[level - 1] = value;
+        if (slider.getValue() !== value) slider.setValue(value);
+        if (label) label.textContent = value + '%';
+        slider.sliderEl.setAttribute('aria-valuetext', value + '%');
+      }
+      plugin.applyHeadingSizes(plugin.isDnartsActive());
+      await plugin.saveData(plugin.settings);
+    };
+    all.addButton(button => button.setButtonText('Defaults')
+      .setTooltip('Reset H1 to 60% and H2–H6 to 100%')
+      .onClick(() => update()));
+    all.addButton(button => button.setButtonText('100%')
+      .setTooltip('Restore all original Dnarts heading sizes')
+      .onClick(() => update(100)));
+    for (const level of HEADING_LEVELS) {
+      const value = plugin.settings.headingSizes[level - 1];
+      const row = new Setting(container).setName('H' + level);
+      row.settingEl.addClass('dnarts-heading-control');
+      row.addSlider(slider => {
+        // Newer versions of Obsidian already render the numeric slider value.
+        let label;
+        if (!row.controlEl.querySelector('.slider-value')) {
+          label = row.controlEl.createSpan({ cls: 'dnarts-control-value', text: value + '%' });
+          row.controlEl.prepend(label);
+        }
+        slider.setLimits(30, 200, 1).setValue(value);
+        slider.sliderEl.setAttribute('aria-label', 'H' + level + ' size');
+        slider.sliderEl.setAttribute('aria-valuetext', value + '%');
+        slider.onChange(percent => update(percent, level));
+        controls.push({ level, slider, label });
+      });
+      row.addExtraButton(button => button.setIcon('rotate-ccw')
+        .setTooltip('Reset H' + level + ' to ' + DEFAULT_HEADING_SIZES[level - 1] + '%')
+        .onClick(() => update(undefined, level)));
+    }
   }
 
   display() {
@@ -284,6 +344,8 @@ class DnartsControlSettingTab extends PluginSettingTab {
         });
     });
 
+    this.renderHeadingSizes(containerEl);
+
     new Setting(containerEl).setName('Focus Mode').setHeading();
 
     new Setting(containerEl)
@@ -402,6 +464,7 @@ module.exports = class DnartsThemeControl extends Plugin {
     this.settings = {
       ...DEFAULT_SETTINGS,
       ...saved,
+      headingSizes: headingSizes(saved.headingSizes),
       brightnessLight: clampBrightness(saved.brightnessLight ?? DEFAULT_SETTINGS.brightnessLight),
       brightnessDark: clampBrightness(saved.brightnessDark ?? DEFAULT_SETTINGS.brightnessDark),
       lineWidth: clampLineWidth(saved.lineWidth ?? DEFAULT_SETTINGS.lineWidth),
@@ -418,6 +481,7 @@ module.exports = class DnartsThemeControl extends Plugin {
     this.watchedWebviews = new WeakSet();
     this.webviewTimer = 0;
     this.focusedTabGroup = null;
+    this.focusParents = new Set();
     this.focusPanesOrder = [];
     this.pinchCooldown = 0;
     this.pinchAccum = 0;
@@ -434,7 +498,13 @@ module.exports = class DnartsThemeControl extends Plugin {
     if (Platform.isDesktopApp) this.agentDocuments = new AgentDocuments(this);
 
     this.registerEvent(this.app.workspace.on('css-change', () => this.sync()));
-    this.registerEvent(this.app.workspace.on('layout-change', () => this.scheduleWebviews()));
+    this.registerEvent(this.app.workspace.on('layout-change', () => {
+      if (this.focusedTabGroup) {
+        if (!this.focusedTabGroup.isConnected) this.exitFocusMode();
+        else this.updateFocusParents(this.focusedTabGroup);
+      }
+      this.scheduleWebviews();
+    }));
     const observer = new MutationObserver(() => this.syncVisibilityAndSlider());
     observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     this.register(() => observer.disconnect());
@@ -783,6 +853,22 @@ module.exports = class DnartsThemeControl extends Plugin {
     });
   }
 
+  // Only the path to the selected tab group affects the focus layout.
+  // Track it on pane changes, including when a split is moved or removed.
+  updateFocusParents(pane) {
+    const parents = new Set();
+    for (let el = pane?.parentElement; el; el = el.parentElement) {
+      if (el.matches('.workspace-split, .workspace-tabs')) parents.add(el);
+    }
+    for (const el of this.focusParents) {
+      if (!parents.has(el)) el.classList.remove('dnarts-focus-parent');
+    }
+    for (const el of parents) {
+      if (!this.focusParents.has(el)) el.classList.add('dnarts-focus-parent');
+    }
+    this.focusParents = parents;
+  }
+
   setFocusPane(tabGroup) {
     if (!tabGroup) return;
     if (!this.focusedTabGroup) {
@@ -802,6 +888,7 @@ module.exports = class DnartsThemeControl extends Plugin {
       this.focusedTabGroup.classList.remove('dnarts-focus-pane');
     }
     this.focusedTabGroup = tabGroup;
+    this.updateFocusParents(tabGroup);
     tabGroup.classList.add('dnarts-focus-pane');
     document.body.classList.add('dnarts-focus-mode');
     document.body.style.setProperty('--dnarts-focus-width', `${this.settings.focusWidth}px`);
@@ -826,6 +913,7 @@ module.exports = class DnartsThemeControl extends Plugin {
       this.focusedTabGroup = null;
     }
     this.focusPanesOrder = [];
+    this.updateFocusParents(null);
     document.body.querySelectorAll('.dnarts-focus-pane').forEach((el) => el.classList.remove('dnarts-focus-pane'));
     document.body.classList.remove('dnarts-focus-mode');
     if (this.focusBtn) {
@@ -1113,9 +1201,20 @@ main {
     }
   }
 
+  applyHeadingSizes(active) {
+    const { body } = document;
+    body.classList.toggle('dnarts-heading-sizes', active);
+    for (const level of HEADING_LEVELS) {
+      const key = '--dnarts-h' + level + '-scale';
+      if (active) body.style.setProperty(key, String(this.settings.headingSizes[level - 1] / 100));
+      else body.style.removeProperty(key);
+    }
+  }
+
   apply() {
     const body = document.body;
     const active = this.isDnartsActive();
+    this.applyHeadingSizes(active);
 
     for (const cls of ALL_CLASSES) body.classList.remove(cls);
 
@@ -1152,6 +1251,7 @@ main {
   }
 
   onunload() {
+    this.applyHeadingSizes(false);
     this.agentDocuments?.destroy();
     this.exitFocusMode();
     this.clearAllWebviews();
@@ -1177,9 +1277,41 @@ const inputSelector = 'textarea.agent-client-chat-input-textarea';
 const itemSelector = '.agent-client-mention-dropdown-item';
 const notify = msg => new Notice(msg);
 
+// Shared by the connected sidebars. Do not inspect paths until the first search,
+// and keep only HTML/PDF file references (no contents or persistent index).
+function documentIndex(vault) {
+  let files;
+  const refs = [];
+  function update(file, deleted = false) {
+    if (!files) return;
+    // A single folder event can represent an entire subtree.
+    if (Array.isArray(file.children)) { files = undefined; return; }
+    if (!deleted && docFile(file)) files.add(file);
+    else files.delete(file);
+  }
+  return {
+    list() {
+      if (!files) {
+        files = new Set(vault.getFiles().filter(docFile));
+        if (!refs.length) {
+          refs.push(vault.on('create', file => update(file)));
+          refs.push(vault.on('rename', file => update(file)));
+          refs.push(vault.on('delete', file => update(file, true)));
+        }
+      }
+      return files;
+    },
+    clear() {
+      for (const ref of refs) vault.offref(ref);
+      refs.length = 0;
+      files = undefined;
+    }
+  };
+}
+
 // Limit the extra search results to the picker. Agent Client's separate resolver
 // for @[[note]] must keep its Markdown-only index, especially for binary PDFs.
-function searchWithDocuments(service, vault) {
+function searchWithDocuments(service, documents) {
   const search = service.searchNotes;
   const original = Object.getOwnPropertyDescriptor(service, 'searchNotes');
   let active = true;
@@ -1187,7 +1319,7 @@ function searchWithDocuments(service, vault) {
     // Another extension may wrap this method after us and restore it later.
     if (!active) return search.call(this, query);
     const copy = Object.create(service);
-    copy.files = [...service.getAllFiles(), ...vault.getFiles().filter(docFile)];
+    copy.files = [...service.getAllFiles(), ...documents.list()];
     copy.convertToMetadata = file => {
       const meta = service.convertToMetadata(file);
       return docFile(file) ? { ...meta, name: file.name } : meta;
@@ -1252,14 +1384,14 @@ function chooseFile(event, row, view, vault) {
   input.setSelectionRange(match.index, match.index);
 }
 
-function connect(view, vault, keymap) {
+function connect(view, vault, keymap, documents) {
   const service = view.vaultService;
   const root = view.getContainerEl?.();
   if (!root || !service?.searchNotes || !service.getAllFiles || !service.convertToMetadata ||
       !view.getInputState || !view.setInputState) return null;
   const win = root.ownerDocument?.defaultView;
   if (!win || !vault.getFileByPath || !vault.adapter?.getFullPath) return null;
-  const restore = searchWithDocuments(service, vault);
+  const restore = searchWithDocuments(service, documents);
   const click = e => {
     const row = e.target?.closest?.(itemSelector);
     if (row && root.contains(row)) chooseFile(e, row, view, vault);
@@ -1364,6 +1496,7 @@ class AgentDocuments {
     this.owner = owner;
     this.app = owner.app;
     this.chats = new Map();
+    this.documents = documentIndex(this.app.vault);
     this.actions = new Map();
     this.alive = true;
     const refresh = () => this.refresh();
@@ -1409,9 +1542,10 @@ class AgentDocuments {
     }
     for (const v of chats) {
       if (this.chats.has(v)) continue;
-      const undo = connect(v, this.app.vault, this.app.keymap);
+      const undo = connect(v, this.app.vault, this.app.keymap, this.documents);
       if (undo) this.chats.set(v, undo);
     }
+    if (!this.chats.size) this.documents.clear();
     const views = new Set(reg ? ws.getLeavesOfType('pdf').map(l => l.view) : []);
     for (const [v, button] of this.actions) {
       if (!views.has(v) || !button.parentNode) { button.remove(); this.actions.delete(v); }
@@ -1482,6 +1616,7 @@ class AgentDocuments {
     for (const undo of this.chats.values()) undo();
     for (const button of this.actions.values()) button.remove();
     this.chats.clear();
+    this.documents.clear();
     this.actions.clear();
   }
 }

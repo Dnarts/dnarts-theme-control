@@ -11,6 +11,12 @@
 - **Double-click any tab header** to toggle Focus Mode, or click the compact status bar button (`⤢`/`⤡`) and pane indicator dots.
 - **Separate Focus Mode widths**: `Notes / Markdown` (`400–1000px`, default `500px`) and `HTML / Agent Client` (`400–1000px`, default `800px`).
 
+## Heading sizes
+
+In **Heading sizes**, adjust Markdown H1 through H6 independently from 30% to 200% of each Dnarts heading size. H1 starts at 60%, making it smaller than the original H2 and H3. H2 through H6 start at 100%. These defaults also apply when upgrading from a version without heading controls.
+
+**Defaults** restores 60% for H1 and 100% for the other levels. **100%** restores the original Dnarts sizes for all six levels. The reset icon on each row changes only that level. Reading view, Live Preview and source mode share these preferences. The note title, body text and standalone HTML pages keep their own sizes.
+
 ## Agent Client on desktop
 
 Enable **HTML and PDF attachments and quotes** in Dnarts Theme Control settings. It is on by default and requires Agent Client. Disable the earlier standalone Agent Client Documents plugin to use the built-in controls.
@@ -19,7 +25,9 @@ Enable **HTML and PDF attachments and quotes** in Dnarts Theme Control settings.
 - You can also drag files from the vault into the chat. Agent Client accepts up to ten attachments and passes local file links to the agent. The agent needs access to those files.
 - Select text in Vault HTML Browser or the built-in PDF viewer. Click **?** next to the SVG action in the HTML selection toolbar or in the PDF header to append the passage to the current draft with its source and PDF page numbers. Review the draft before sending. Scans require a text layer for selection.
 
-The integration uses internal APIs tested with Agent Client 0.13.3 and Vault HTML Browser 1.10.2. Updating those plugins may affect compatibility. Embedded and floating chats are outside the scope of this integration.
+The first sidebar search lists vault files and retains only references to HTML, HTM and PDF files in memory. Sidebars share this list. File creation, removal and renaming update it. Folder changes cause the next search to rebuild it. The list is released when no connected sidebar remains or the integration is disabled.
+
+The integration uses internal APIs tested with Agent Client 0.13.3 and Vault HTML Browser 1.10.3. Updating those plugins may affect compatibility. Embedded and floating chats are outside the scope of this integration.
 
 ## Other Features
 

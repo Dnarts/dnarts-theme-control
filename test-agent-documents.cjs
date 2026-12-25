@@ -2,8 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const code = fs.readFileSync('src/agent-documents.js','utf8');
-const { AgentDocuments, searchWithDocuments, pdfSelection } = Function('Notice',code+
-  '\nreturn {AgentDocuments,searchWithDocuments,pdfSelection}')(class {});
+const { AgentDocuments, searchWithDocuments, pdfSelection, documentIndex } = Function('Notice',code+
+  '\nreturn {AgentDocuments,searchWithDocuments,pdfSelection,documentIndex}')(class {});
 
 test('picker adds full paths, never expands PDF content as Markdown, and restores search', () => {
   const md = {path:'one.md',extension:'md',name:'one.md'};
@@ -12,7 +12,8 @@ test('picker adds full paths, never expands PDF content as Markdown, and restore
   const svc = { files:[md],getAllFiles(){return this.files}, convertToMetadata(f){return {path:f.path,name:'one'}},
     searchNotes(){return this.files.map(f=>this.convertToMetadata(f))} };
   const original=svc.searchNotes;
-  const restore=searchWithDocuments(svc,{getFiles:()=>[md,...all]});
+  const index=documentIndex({getFiles:()=>[md,...all],on(){},offref(){}});
+  const restore=searchWithDocuments(svc,index);
   assert.deepEqual(svc.searchNotes().map(f=>f.path),['one.md','a/index.html','b/index.html','d.PDF','x.htm']);
   assert.equal(svc.searchNotes()[3].name,'d.PDF');
   assert.deepEqual(svc.getAllFiles(),[md]);
@@ -63,4 +64,32 @@ test('opening a chat delivers only the captured text to the newly available draf
   f.plugins['agent-client'].activateView=async()=>{f.registry.getAll=existing};
   await f.api().quote(f.view,'hello');
   assert.match(f.draft().text,/> hello/);assert.equal(f.sent(),0);
+});
+
+test('lazy document list is shared, updated on file events and released after use',()=>{
+  let scans=0;
+  const markdown={extension:'md'}, doc={extension:'htm'}, pdf={extension:'PDF'};
+  const files=[markdown,doc], listeners=new Map();
+  const vault={
+    getFiles(){scans++;return files},
+    on(event,callback){assert(!listeners.has(event));listeners.set(event,callback);return event},
+    offref(event){assert(listeners.delete(event))}
+  };
+  const index=documentIndex(vault);
+  const service=()=>({getAllFiles(){return []},searchNotes(){return [...this.files]}});
+  const a=service(),b=service(),undoA=searchWithDocuments(a,index),undoB=searchWithDocuments(b,index);
+  assert.equal(scans,0);
+  for (let i=0;i<50;i++) assert.deepEqual((i%2?a:b).searchNotes('test'),[doc]);
+  assert.equal(scans,1);
+  listeners.get('create')(pdf);assert.deepEqual(a.searchNotes(),[doc,pdf]);
+  doc.extension='md';listeners.get('rename')(doc);assert.deepEqual(b.searchNotes(),[pdf]);
+  markdown.extension='html';listeners.get('rename')(markdown);assert.deepEqual(a.searchNotes(),[pdf,markdown]);
+  listeners.get('delete')(pdf);assert.deepEqual(b.searchNotes(),[markdown]);
+  assert.equal(scans,1);
+  files.splice(0);listeners.get('delete')({children:[markdown]});
+  assert.deepEqual(a.searchNotes(),[]);assert.equal(scans,2);
+  undoA();undoB();index.clear();assert.equal(listeners.size,0);
+  files.push(pdf);
+  assert.deepEqual([...index.list()],[pdf]);assert.equal(scans,3);
+  index.clear();assert.equal(listeners.size,0);
 });

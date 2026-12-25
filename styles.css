@@ -181,18 +181,50 @@ body.dnarts-focus-mode .dnarts-control-dots {
   transform: scale(1.2);
 }
 
-body.dnarts-focus-mode .workspace-split:not(:has(.dnarts-focus-pane)),
-body.dnarts-focus-mode .workspace-tabs:not(.dnarts-focus-pane):not(:has(.dnarts-focus-pane)),
-body.dnarts-focus-mode .workspace-leaf-resize-handle {
-  display: none !important;
+/* Capture the original theme tokens before scaling them in Markdown only.
+   The inline file title, application UI and embedded HTML keep their own sizes. */
+body.dnarts-heading-sizes {
+  --dnarts-h1-base: var(--h1-size, 2em);
+  --dnarts-h2-base: var(--h2-size, 1.52em);
+  --dnarts-h3-base: var(--h3-size, 1.25em);
+  --dnarts-h4-base: var(--h4-size, 1.08em);
+  --dnarts-h5-base: var(--h5-size, 0.98em);
+  --dnarts-h6-base: var(--h6-size, 0.9em);
 }
 
-body.dnarts-focus-mode .workspace-split:has(.dnarts-focus-pane),
+body.dnarts-heading-sizes .workspace-leaf-content[data-type="markdown"] {
+  --h1-size: calc(var(--dnarts-h1-base) * var(--dnarts-h1-scale, 1));
+  --h2-size: calc(var(--dnarts-h2-base) * var(--dnarts-h2-scale, 1));
+  --h3-size: calc(var(--dnarts-h3-base) * var(--dnarts-h3-scale, 1));
+  --h4-size: calc(var(--dnarts-h4-base) * var(--dnarts-h4-scale, 1));
+  --h5-size: calc(var(--dnarts-h5-base) * var(--dnarts-h5-scale, 1));
+  --h6-size: calc(var(--dnarts-h6-base) * var(--dnarts-h6-scale, 1));
+}
+
+.dnarts-heading-control .setting-item-control {
+  gap: 0.6em;
+}
+
+.dnarts-heading-control .slider-value::after {
+  content: "%";
+}
+
+.dnarts-heading-control input[type="range"] {
+  width: clamp(6rem, 24vw, 13rem);
+}
+
+body.dnarts-focus-mode .workspace-split:not(.dnarts-focus-parent),
+body.dnarts-focus-mode .workspace-tabs:not(.dnarts-focus-pane):not(.dnarts-focus-parent),
+body.dnarts-focus-mode .workspace-leaf-resize-handle {
+  display: none;
+}
+
+body.dnarts-focus-mode .workspace-split.dnarts-focus-parent,
 body.dnarts-focus-mode .workspace-tabs.dnarts-focus-pane {
-  flex: 1 1 100% !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  height: 100% !important;
+  flex: 1 1 100%;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
 }
 
 /* Focus Mode reading column: centered configurable width (400–1000px, default 500px) */
@@ -212,16 +244,18 @@ body.dnarts-focus-mode.dnarts-swiping .dnarts-focus-pane .view-content {
 
 body.dnarts-focus-mode .dnarts-focus-pane .markdown-preview-sizer,
 body.dnarts-focus-mode .dnarts-focus-pane .cm-sizer {
-  max-width: var(--dnarts-focus-width, 500px) !important;
-  width: 100% !important;
-  margin-inline: auto !important;
+  min-width: min(100%, var(--dnarts-focus-width, 500px));
+  max-width: var(--dnarts-focus-width, 500px);
+  width: 100%;
+  margin-inline: auto;
 }
 
 body.dnarts-focus-mode .dnarts-focus-pane .workspace-leaf-content[data-type="agent-client-chat-view"] .agent-client-chat-view-container,
 body.dnarts-focus-mode .dnarts-focus-pane .agent-client-chat-view-container {
-  max-width: var(--dnarts-focus-width-html, 800px) !important;
-  width: 100% !important;
-  margin-inline: auto !important;
+  min-width: min(100%, var(--dnarts-focus-width-html, 800px));
+  max-width: var(--dnarts-focus-width-html, 800px);
+  width: 100%;
+  margin-inline: auto;
 }
 
 /* Dim images, diagrams, SVGs, canvases, and videos alongside text brightness */

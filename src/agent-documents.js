@@ -6,9 +6,41 @@ const inputSelector = 'textarea.agent-client-chat-input-textarea';
 const itemSelector = '.agent-client-mention-dropdown-item';
 const notify = msg => new Notice(msg);
 
+// Shared by the connected sidebars. Do not inspect paths until the first search,
+// and keep only HTML/PDF file references (no contents or persistent index).
+function documentIndex(vault) {
+  let files;
+  const refs = [];
+  function update(file, deleted = false) {
+    if (!files) return;
+    // A single folder event can represent an entire subtree.
+    if (Array.isArray(file.children)) { files = undefined; return; }
+    if (!deleted && docFile(file)) files.add(file);
+    else files.delete(file);
+  }
+  return {
+    list() {
+      if (!files) {
+        files = new Set(vault.getFiles().filter(docFile));
+        if (!refs.length) {
+          refs.push(vault.on('create', file => update(file)));
+          refs.push(vault.on('rename', file => update(file)));
+          refs.push(vault.on('delete', file => update(file, true)));
+        }
+      }
+      return files;
+    },
+    clear() {
+      for (const ref of refs) vault.offref(ref);
+      refs.length = 0;
+      files = undefined;
+    }
+  };
+}
+
 // Limit the extra search results to the picker. Agent Client's separate resolver
 // for @[[note]] must keep its Markdown-only index, especially for binary PDFs.
-function searchWithDocuments(service, vault) {
+function searchWithDocuments(service, documents) {
   const search = service.searchNotes;
   const original = Object.getOwnPropertyDescriptor(service, 'searchNotes');
   let active = true;
@@ -16,7 +48,7 @@ function searchWithDocuments(service, vault) {
     // Another extension may wrap this method after us and restore it later.
     if (!active) return search.call(this, query);
     const copy = Object.create(service);
-    copy.files = [...service.getAllFiles(), ...vault.getFiles().filter(docFile)];
+    copy.files = [...service.getAllFiles(), ...documents.list()];
     copy.convertToMetadata = file => {
       const meta = service.convertToMetadata(file);
       return docFile(file) ? { ...meta, name: file.name } : meta;
@@ -81,14 +113,14 @@ function chooseFile(event, row, view, vault) {
   input.setSelectionRange(match.index, match.index);
 }
 
-function connect(view, vault, keymap) {
+function connect(view, vault, keymap, documents) {
   const service = view.vaultService;
   const root = view.getContainerEl?.();
   if (!root || !service?.searchNotes || !service.getAllFiles || !service.convertToMetadata ||
       !view.getInputState || !view.setInputState) return null;
   const win = root.ownerDocument?.defaultView;
   if (!win || !vault.getFileByPath || !vault.adapter?.getFullPath) return null;
-  const restore = searchWithDocuments(service, vault);
+  const restore = searchWithDocuments(service, documents);
   const click = e => {
     const row = e.target?.closest?.(itemSelector);
     if (row && root.contains(row)) chooseFile(e, row, view, vault);
@@ -193,6 +225,7 @@ class AgentDocuments {
     this.owner = owner;
     this.app = owner.app;
     this.chats = new Map();
+    this.documents = documentIndex(this.app.vault);
     this.actions = new Map();
     this.alive = true;
     const refresh = () => this.refresh();
@@ -238,9 +271,10 @@ class AgentDocuments {
     }
     for (const v of chats) {
       if (this.chats.has(v)) continue;
-      const undo = connect(v, this.app.vault, this.app.keymap);
+      const undo = connect(v, this.app.vault, this.app.keymap, this.documents);
       if (undo) this.chats.set(v, undo);
     }
+    if (!this.chats.size) this.documents.clear();
     const views = new Set(reg ? ws.getLeavesOfType('pdf').map(l => l.view) : []);
     for (const [v, button] of this.actions) {
       if (!views.has(v) || !button.parentNode) { button.remove(); this.actions.delete(v); }
@@ -311,6 +345,7 @@ class AgentDocuments {
     for (const undo of this.chats.values()) undo();
     for (const button of this.actions.values()) button.remove();
     this.chats.clear();
+    this.documents.clear();
     this.actions.clear();
   }
 }
